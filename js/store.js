@@ -64,6 +64,9 @@ function normalize(s) {
   s.topic.browse ??= false;
   s.topic.target ??= null; // お題の 〇〇 に入る人
   s.lastChooser ??= null;
+  // この部屋で遊んだお題（ゲームごと）。ルーレットで同じお題が出にくくする
+  s.usedTopics ??= {};
+  for (const g of Object.keys(s.usedTopics)) s.usedTopics[g] = toArray(s.usedTopics[g]);
   if (s.topic.spin) s.topic.spin.items = toArray(s.topic.spin.items);
   s.reveal ??= null;
   s.settings.tierCount ??= 5;
@@ -176,6 +179,15 @@ export const store = {
 
   async setTierGuess(id, uid, guess) {
     await set(roomRef(id, `tierGuesses/${uid}`), guess);
+  },
+
+  // 自分の答え・予想を読み直す（ページを読み直したとき用。本人は答え合わせ前でも読める）
+  async getTierAnswer(id) {
+    return (await get(roomRef(id, 'tierAnswer'))).val();
+  },
+
+  async getTierGuess(id, uid) {
+    return (await get(roomRef(id, `tierGuesses/${uid}`))).val();
   },
 
   // 答え合わせ中だけ読める。それ以外のときは onError が呼ばれる

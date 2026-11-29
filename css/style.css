@@ -879,3 +879,16 @@ input:focus, select:focus { outline: none; border-color: var(--indigo); }
   background: color-mix(in srgb, var(--accent, #6366f1) 12%, transparent);
   text-align: center;
 }
+
+/* 自分で選ぶ一覧：この部屋で遊んだお題 */
+.topic-item.used { opacity: 0.6; }
+.topic-item.used.selected { opacity: 1; }
+.used-mark {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72em;
+  background: var(--line, #ddd);
+  color: inherit;
+  vertical-align: middle;
+}

@@ -1,6 +1,6 @@
 import { store, history, account } from './store.js';
 import {
-  MAX_PLAYERS, MIN_PLAYERS, randomRoomId, randomId, shuffle, deal,
+  MAX_PLAYERS, MIN_PLAYERS, markTopicUsed, randomRoomId, randomId, shuffle, deal,
   revealOrder, liveWrong, positionShifts, shiftLabel, isSuccess,
 } from './logic.js';
 import { TOPIC_MODES, FREE_ID, NAME_MARK, topicsFor } from './topics.js';
@@ -773,9 +773,10 @@ function genreStageHtml() {
   const browse = s.topic.browse;
   // 自分で選ぶときは、選んだジャンルのお題を一覧で出す
   const list = browse && s.topic.genre && s.topic.genre !== FREE_ID ? titlesFor(s.game, s.topic.genre) : [];
+  const usedSet = new Set(s.usedTopics[s.game] ?? []);
   const listHtml = list.length ? `
       <div class="topic-list">
-        ${list.map((x, i) => `<button class="topic-item ${x === s.topic.current ? 'selected' : ''}" data-action="pick-topic" data-i="${i}" ${me ? '' : 'disabled'}>${esc(x)}</button>`).join('')}
+        ${list.map((x, i) => `<button class="topic-item ${x === s.topic.current ? 'selected' : ''} ${usedSet.has(x) ? 'used' : ''}" data-action="pick-topic" data-i="${i}" ${me ? '' : 'disabled'}>${esc(x)}${usedSet.has(x) ? '<span class="used-mark">遊んだ</span>' : ''}</button>`).join('')}
       </div>` : '';
   return `
     <div class="panel">
@@ -1410,7 +1411,9 @@ const actions = {
     }
     const list = titlesFor(state.game, genre);
     if (list.length === 0) return;
-    const options = list.length > 1 ? list.filter((t) => t !== state.topic.current) : list;
+    const used = new Set(state.usedTopics[state.game] ?? []);
+    const fresh = list.filter((t) => !used.has(t) && t !== state.topic.current);
+    const options = fresh.length ? fresh : list.length > 1 ? list.filter((t) => t !== state.topic.current) : list;
     const pick = options[Math.floor(Math.random() * options.length)];
     const r = Math.random();
     const spin = spinTopic(list, pick);
@@ -1545,6 +1548,7 @@ async function dealAndStart() {
     await store.deal(roomId, hands, allValues);
     await update((s) => {
       if (s.phase !== 'topic' || !s.topic.current) return undefined;
+      markTopicUsed(s);
       s.cards = cards;
       s.line = [];
       s.staging = [];

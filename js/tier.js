@@ -7,7 +7,7 @@
 //     ranker はお題番（選択肢の締め切りとめくる係）で、本人も順位をつける。
 // 並べる人の答えと各自の予想は、答え合わせまで本人しか読めない場所に保存する（store.js / database.rules.json）。
 
-import { randomId, tierMark, tierScore, matchScore, pairKey } from './logic.js';
+import { randomId, tierMark, tierScore, matchScore, pairKey, markTopicUsed } from './logic.js';
 import { tierOptionsFor } from './tier-topics.js';
 
 const ADD_LIMIT_PRESET = 2; // 用意した選択肢があるお題で、1人が追加できる数（並べる人は無制限）
@@ -23,6 +23,7 @@ export function startTier(s) {
   tierOptionsFor(s.topic.current).forEach((text, i) => {
     options[randomId()] = { text, by: null, at: i };
   });
+  markTopicUsed(s);
   s.phase = 'tier';
   s.round += 1;
   s.tier = {
@@ -81,13 +82,39 @@ export function createTier(ctx) {
   // めくるのは係の人。係の人の通信が切れているときだけ、ホストが代わりにめくれる
   const canFlip = () => isLead() || (ctx.isHost() && !ctx.isOnline(T().ranker));
 
-  // 自分が組み立て中の順位（まだ保存していない）。ゲームと役割が変わったら作り直す
+  // 自分が組み立て中の順位。ゲームと役割が変わったら作り直す。
+  // ページを読み直しても消えないよう、ブラウザにも控えておく。控えがなく、もう出したあとならサーバーから読み直す
   let draft = { key: null, order: [] };
+  const draftStoreKey = () => `knr:draft:${ctx.roomId()}:${me()}`;
   function myDraft() {
     const key = `${S().round}:${isRanker() ? 'answer' : 'guess'}`;
-    if (draft.key !== key) draft = { key, order: [] };
+    if (draft.key !== key) {
+      draft = { key, order: [] };
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(draftStoreKey())); } catch { /* 読めなくても続ける */ }
+      if (saved?.key === key && Array.isArray(saved.order)) draft.order = saved.order;
+      else restoreFromServer(key);
+    }
     draft.order = draft.order.filter((id) => T().options[id]);
     return draft;
+  }
+
+  function saveDraft() {
+    try { localStorage.setItem(draftStoreKey(), JSON.stringify(draft)); } catch { /* 保存できなくても遊べる */ }
+  }
+
+  async function restoreFromServer(key) {
+    const t = T();
+    const round = S().round;
+    const ranker = isRanker();
+    if (ranker ? t.step === 'options' || t.step === 'ranking' : !t.submitted[me()]) return;
+    try {
+      const v = ranker ? await ctx.store.getTierAnswer(ctx.roomId()) : await ctx.store.getTierGuess(ctx.roomId(), me());
+      if (draft.key !== key || draft.order.length || v?.round !== round) return;
+      draft.order = Array.isArray(v.order) ? v.order : Object.values(v.order ?? {});
+      saveDraft();
+      ctx.requestRender();
+    } catch { /* 読めなければ空のまま */ }
   }
 
   // いま自分の順位を動かせるか
@@ -554,12 +581,14 @@ export function createTier(ctx) {
       const d = myDraft();
       if (!canEdit()) return;
       if (d.order.length < T().size && !d.order.includes(el.dataset.id)) d.order.push(el.dataset.id);
+      saveDraft();
       ctx.requestRender();
     },
 
     'tier-unpick'(el) {
       if (!canEdit()) return;
       myDraft().order.splice(Number(el.dataset.i), 1);
+      saveDraft();
       ctx.requestRender();
     },
 
@@ -816,6 +845,7 @@ export function createTier(ctx) {
       rest.splice(Math.min(index, rest.length), 0, id);
     }
     d.order = rest;
+    saveDraft();
     ctx.requestRender();
   }
 

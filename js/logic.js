@@ -1,5 +1,15 @@
 // ゲームのルールに関わる計算（画面には依存しない）
 
+// 遊んだお題を記録する（同じお題がまた出にくくするため）
+export function markTopicUsed(s) {
+  const text = s.topic?.current;
+  if (!text) return;
+  s.usedTopics ??= {};
+  const list = s.usedTopics[s.game] ?? [];
+  if (!list.includes(text)) list.push(text);
+  s.usedTopics[s.game] = list;
+}
+
 export const MAX_PLAYERS = 15;
 export const MIN_PLAYERS = 2;
 
