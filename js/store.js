@@ -78,6 +78,19 @@ function normalize(s) {
     s.match.pairs ??= {};
   }
   s.wins ??= {};
+  // 今日のまとめ（部屋を解散するまで貯める）
+  s.summary ??= {};
+  s.summary.kazu ??= {};
+  s.summary.kazu.games ??= 0;
+  s.summary.kazu.success ??= 0;
+  s.summary.kazu.round ??= null; // 記録済みのゲーム（二重に数えないため）
+  s.summary.kazu.surprise ??= null; // びっくりワード大賞 { word, name, value, shift, topic }
+  s.summary.tier ??= {};
+  s.summary.tier.games ??= 0;
+  s.summary.tier.points ??= {};
+  s.summary.match ??= {};
+  s.summary.match.games ??= 0;
+  s.summary.match.pairs ??= {};
   s.tier ??= null;
   if (s.tier) {
     s.tier.options ??= {};

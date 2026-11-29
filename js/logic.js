@@ -93,6 +93,27 @@ export function shiftLabel(shift) {
   return shift > 0 ? `→${shift}` : `←${-shift}`;
 }
 
+// ワード振り返り用。順番を崩したカード（列の位置）。
+// 小さい順に並んでいる一番長い並び（最長増加部分列）に入らなかったカードを「崩した」とみなす
+export function misplaced(values) {
+  const n = values.length;
+  const len = Array(n).fill(1);
+  const prev = Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < i; j++) {
+      if (values[j] < values[i] && len[j] + 1 > len[i]) {
+        len[i] = len[j] + 1;
+        prev[i] = j;
+      }
+    }
+  }
+  let end = 0;
+  for (let i = 1; i < n; i++) if (len[i] > len[end]) end = i;
+  const keep = new Set();
+  for (let i = n ? end : -1; i >= 0; i = prev[i]) keep.add(i);
+  return new Set(values.map((_, i) => i).filter((i) => !keep.has(i)));
+}
+
 export function isSuccess(values) {
   return values.every((v, i) => i === 0 || values[i - 1] < v);
 }

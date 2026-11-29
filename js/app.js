@@ -1,7 +1,7 @@
 import { store, history, account } from './store.js';
 import {
   MAX_PLAYERS, MIN_PLAYERS, markTopicUsed, randomRoomId, randomId, shuffle, deal,
-  revealOrder, liveWrong, positionShifts, shiftLabel, isSuccess,
+  revealOrder, liveWrong, positionShifts, shiftLabel, isSuccess, misplaced,
 } from './logic.js';
 import { TOPIC_MODES, FREE_ID, NAME_MARK, topicsFor } from './topics.js';
 import { setupDrag } from './drag.js';
@@ -37,6 +37,7 @@ let lastSpinId = null;
 let lastRevealCount = 0;
 let historyOpen = false;
 let settingsOpen = false;
+let summaryOpen = false;
 
 // ---------- 共通 ----------
 
@@ -350,6 +351,7 @@ function enterRoom() {
       <section id="controls" class="controls"></section>
     </div>
     <div id="settings"></div>
+    <div id="summary"></div>
     <div id="modal"></div>`;
   unsubscribe?.();
   unsubscribe = store.subscribe(roomId, (s) => {
@@ -429,7 +431,9 @@ function render() {
   patch(document.getElementById('controls'), controlsHtml());
   if (historyOpen && !isHost()) actions['close-history']();
   renderSettings();
+  renderSummary();
   saveHistoryIfDone();
+  recordKazuSummary();
   // お題番が「このお題で始める」を押したら、ホストの画面が数字を配る
   if (isHost() && state.phase === 'topic' && state.topic.ready) dealAndStart();
   runEffects();
@@ -719,7 +723,7 @@ function stageHtml() {
     if (s.topic.step === 'vote') return voteStageHtml();
     return genreStageHtml();
   }
-  return `${lineHtml()}${s.phase === 'playing' ? stagingHtml() : resultHtml()}`;
+  return `${lineHtml()}${s.phase === 'playing' ? stagingHtml() : resultHtml() + reviewHtml()}`;
 }
 
 // 遊ぶゲームを選ぶ。選べるのはホスト
@@ -764,6 +768,7 @@ function lobbyStageHtml() {
           </button>`)).join('')}
       </div>
       ${few ? `<p class="hint">「招待リンクをコピー」で友達を呼びましょう（${MIN_PLAYERS}人から遊べます）</p>` : ''}
+      ${s.summary.kazu.games || s.summary.tier.games || s.summary.match.games ? '<div class="lobby-summary"><button class="btn" data-action="open-summary">📒 今日のまとめを見る</button></div>' : ''}
     </div>`;
 }
 
@@ -943,6 +948,138 @@ function resultHtml() {
     </div>`;
 }
 
+// 全部めくったあとのワード振り返り。本当の数字の順に並べ、
+// 順番を崩したカードだけに、ずれた向きで「強すぎた（大きく見えた）」「弱すぎた（小さく見えた）」を付ける
+function reviewHtml() {
+  const s = state;
+  const { direction, count } = s.reveal;
+  if (!direction || count < s.line.length || !valuesReady() || s.line.length < 2) return '';
+  const nums = s.line.map(valueOf);
+  const shifts = positionShifts(nums);
+  const off = misplaced(nums);
+  const rows = s.line
+    .map((id, i) => ({ card: s.cards[id], value: nums[i], shift: off.has(i) ? shifts[i] : 0 }))
+    .sort((a, b) => a.value - b.value);
+  const maxAbs = Math.max(...rows.map((r) => Math.abs(r.shift)));
+  const tag = (shift) => {
+    if (shift === 0) return '<span class="rv-tag ok">順番どおり</span>';
+    return shift < 0
+      ? `<span class="rv-tag strong">強すぎた<small>（${-shift}つ大きく見えた）</small></span>`
+      : `<span class="rv-tag weak">弱すぎた<small>（${shift}つ小さく見えた）</small></span>`;
+  };
+  return `
+    <div class="panel review">
+      <h3>📝 ワード振り返り <span class="hint">本当の数字の順に並べています</span></h3>
+      <ul class="rv-list">
+        ${rows.map((r) => {
+          const color = colorAttrs(s, r.card.owner);
+          const award = maxAbs > 0 && Math.abs(r.shift) === maxAbs ? '<span class="rv-award">😲 びっくりワード</span>' : '';
+          return `
+          <li class="rv-row">
+            <span class="rv-num" style="${color.style}">${r.value}</span>
+            <span class="rv-word">「${esc(r.card.word)}」<small>${esc(nameOf(s, r.card.owner))}</small></span>
+            <span class="rv-tags">${tag(r.shift)}${award}</span>
+          </li>`;
+        }).join('')}
+      </ul>
+    </div>`;
+}
+
+// 数並べの結果を今日のまとめに記録する（ホスト、ホストがいないときは誰かの画面が1回だけ）
+function recordKazuSummary() {
+  const s = state;
+  if (s.phase !== 'reveal' || !(isHost() || !isOnline(s.hostId))) return;
+  const { direction, count } = s.reveal;
+  if (!direction || count < s.line.length || !valuesReady() || s.summary.kazu.round === s.round) return;
+  const nums = s.line.map(valueOf);
+  const shifts = positionShifts(nums);
+  const off = misplaced(nums);
+  let best = null;
+  s.line.forEach((id, i) => {
+    if (off.has(i) && shifts[i] !== 0 && (!best || Math.abs(shifts[i]) > Math.abs(best.shift))) {
+      const c = s.cards[id];
+      best = { word: c.word, name: nameOf(s, c.owner), value: nums[i], shift: shifts[i], topic: topicText(s) };
+    }
+  });
+  const ok = isSuccess(nums);
+  const round = s.round;
+  update((st) => {
+    if (st.phase !== 'reveal' || st.round !== round || st.summary.kazu.round === round) return undefined;
+    const k = st.summary.kazu;
+    k.round = round;
+    k.games += 1;
+    if (ok) k.success += 1;
+    if (best && (!k.surprise || Math.abs(best.shift) > Math.abs(k.surprise.shift))) k.surprise = best;
+    return st;
+  });
+}
+
+// ---------- 今日のまとめ ----------
+
+function renderSummary() {
+  patch(document.getElementById('summary'), summaryOpen && state ? summaryHtml() : '');
+}
+
+function summaryHtml() {
+  const s = state;
+  const sm = s.summary;
+  const present = new Set(Object.keys(s.players));
+  const nameChip = (id) => `<span class="pair-name" style="${colorAttrs(s, id).style}">${esc(nameOf(s, id))}</span>`;
+  const counts = [];
+  if (sm.kazu.games) counts.push(`<li>🔢 数並べ <b>${sm.kazu.games}</b>回 <span class="hint">（成功 ${sm.kazu.success}回）</span></li>`);
+  if (sm.tier.games) counts.push(`<li>🎯 Tier表・当てる <b>${sm.tier.games}</b>回</li>`);
+  if (sm.match.games) counts.push(`<li>🤝 相性診断 <b>${sm.match.games}</b>回</li>`);
+  const cards = [];
+  const sp = sm.kazu.surprise;
+  if (sp) {
+    cards.push(`
+      <div class="sum-card">
+        <div class="sum-label">😲 びっくりワード大賞</div>
+        <div class="sum-big">「${esc(sp.word)}」</div>
+        <div class="hint">${esc(sp.name)} さん・本当は <b>${sp.value}</b>（${sp.shift < 0 ? 'みんなにはもっと大きく見えた' : 'みんなにはもっと小さく見えた'}）</div>
+        <div class="hint">お題：${esc(sp.topic ?? '')}</div>
+      </div>`);
+  }
+  const points = Object.entries(sm.tier.points).filter(([id]) => present.has(id)).sort((a, b) => b[1] - a[1]);
+  if (points.length && points[0][1] > 0) {
+    const medals = ['🥇', '🥈', '🥉'];
+    cards.push(`
+      <div class="sum-card">
+        <div class="sum-label">🎯 予想王</div>
+        <ol class="sum-rank">${points.slice(0, 3).map(([id, p], i) => `<li>${medals[i]} ${nameChip(id)} <b>${p}点</b>${s.wins[id] ? ` <span class="hint">🏆${s.wins[id]}</span>` : ''}</li>`).join('')}</ol>
+      </div>`);
+  }
+  const pairs = Object.entries(sm.match.pairs)
+    .map(([k, p]) => { const [a, b] = k.split('_'); return { a, b, pct: p.max ? Math.round((p.sum / p.max) * 100) : 0 }; })
+    .filter((p) => present.has(p.a) && present.has(p.b))
+    .sort((x, y) => y.pct - x.pct);
+  if (pairs.length) {
+    cards.push(`
+      <div class="sum-card">
+        <div class="sum-label">💞 今日のベストコンビ</div>
+        <div class="sum-big">${nameChip(pairs[0].a)} × ${nameChip(pairs[0].b)}</div>
+        <div class="hint">相性 <b>${pairs[0].pct}%</b></div>
+      </div>`);
+  }
+  const topics = [...(s.usedTopics.kazu ?? []), ...(s.usedTopics.tier ?? [])];
+  const body = counts.length ? `
+      <ul class="sum-counts">${counts.join('')}</ul>
+      ${cards.length ? `<div class="sum-cards">${cards.join('')}</div>` : ''}
+      ${topics.length ? `<h4>遊んだお題</h4><div class="sum-topics">${topics.map((t) => `<span>${esc(t.split(NAME_MARK).join('〇〇'))}</span>`).join('')}</div>` : ''}`
+    : '<p class="hint">まだ何も遊んでいません。遊ぶと、ここに今日の思い出がたまっていきます。</p>';
+  return `
+    <div class="modal-back" data-action="close-summary">
+      <div class="modal summary-modal">
+        <div class="modal-head">
+          <h3>📒 今日のまとめ</h3>
+          <button class="btn ghost" data-action="close-summary">閉じる</button>
+        </div>
+        <p class="hint">部屋を解散するまでの記録です。スクリーンショットで残せます。</p>
+        ${body}
+      </div>
+    </div>`;
+}
+
 // ---------- 操作エリア ----------
 
 function controlsHtml() {
@@ -1104,6 +1241,10 @@ function settingsHtml() {
             <input type="range" min="0" max="100" step="5" value="${Math.round(sound.volume * 100)}" data-keep="volume" data-input="volume" data-change="volume" aria-label="効果音の音量">
             <span id="volume-text">${Math.round(sound.volume * 100)}%</span>
           </label>
+        </section>
+        <section class="set-sec">
+          <h4>今日のまとめ</h4>
+          <button class="btn" data-action="open-summary">📒 今日のまとめを見る</button>
         </section>
         <section class="set-sec">
           <h4>カードの色</h4>
@@ -1271,7 +1412,7 @@ const actions = {
   },
 
   async dissolve() {
-    if (!window.confirm('部屋を解散しますか？（全員がトップ画面に戻ります）')) return;
+    if (!window.confirm('部屋を解散しますか？（全員がトップ画面に戻り、今日のまとめも消えます）')) return;
     settingsOpen = false;
     const id = roomId;
     stopRoomListeners();
@@ -1290,6 +1431,18 @@ const actions = {
     await store.leavePresence(id, pid);
     goHome();
     toast('部屋から退出しました');
+  },
+
+  'open-summary'() {
+    settingsOpen = false;
+    summaryOpen = true;
+    renderSettings();
+    renderSummary();
+  },
+
+  'close-summary'() {
+    summaryOpen = false;
+    renderSummary();
   },
 
   'open-settings'() {

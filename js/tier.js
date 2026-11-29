@@ -687,6 +687,9 @@ export function createTier(ctx) {
           const max = Math.max(0, ...Object.values(scores));
           const winners = t.predictors.length >= 2 && max > 0 ? Object.keys(scores).filter((id) => scores[id] === max) : [];
           winners.forEach((id) => { s.wins[id] = (s.wins[id] ?? 0) + 1; });
+          // 今日のまとめ：予想の合計点
+          s.summary.tier.games += 1;
+          Object.entries(scores).forEach(([id, p]) => { s.summary.tier.points[id] = (s.summary.tier.points[id] ?? 0) + p; });
           t.result = { scores, winners, perfect: Object.keys(scores).filter((id) => scores[id] === t.size * 3) };
         }
         return s;
@@ -701,6 +704,7 @@ export function createTier(ctx) {
     const full = t.size * 3;
     s.match ??= { rounds: 0, pairs: {} };
     s.match.rounds += 1;
+    s.summary.match.games += 1;
     const destiny = [];
     for (let i = 0; i < ids.length; i++) {
       for (let j = i + 1; j < ids.length; j++) {
@@ -708,6 +712,9 @@ export function createTier(ctx) {
         const score = matchScore(gs[ids[i]], gs[ids[j]]);
         const p = s.match.pairs[key] ?? { sum: 0, max: 0 };
         s.match.pairs[key] = { sum: p.sum + score, max: p.max + full };
+        // 今日のまとめ用は「もう一度診断する」でも消さない
+        const q = s.summary.match.pairs[key] ?? { sum: 0, max: 0 };
+        s.summary.match.pairs[key] = { sum: q.sum + score, max: q.max + full };
         if (score === full) destiny.push(key);
       }
     }
