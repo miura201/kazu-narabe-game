@@ -449,7 +449,6 @@ let fx = null;
 const freshCards = new Map(); // 出されたばかりのカード { カードID: 光らせ終わる時刻 }
 const FRESH_MS = 4000;
 const movedCards = new Map(); // 入れ替えで動かされたカード { カードID: { until, by } }
-const passedCards = new Map(); // 入れ替えで飛び越えられたカード { カードID: 光らせ終わる時刻 }
 const MOVE_MS = 6000;
 
 function runEffects() {
@@ -523,19 +522,18 @@ function announceMove(m) {
   const who = m.by === pid ? 'あなた' : `${nameOf(state, m.by)} さん`;
   const until = Date.now() + MOVE_MS;
   movedCards.set(m.card, { until, by: m.by });
-  m.passed.forEach((id) => passedCards.set(id, until));
   setTimeout(requestRender, 0);
   setTimeout(requestRender, MOVE_MS + 50);
   if (m.by === pid) return; // 自分で動かしたときは知らせない（光るだけ）
   sound.pop();
-  banner(`${moveText(m, who)}！`);
+  // 知らせは誰が動かしたかだけ。どれを動かしたかは光っているカードで分かる
+  banner(m.kind === 'out' ? `↩️ ${who}がカードを列から外した！` : `🔀 ${who}が入れ替えた！`);
 }
 
 const movedBy = (id) => {
   const m = movedCards.get(id);
   return m && m.until > Date.now() ? m.by : null;
 };
-const isPassed = (id) => (passedCards.get(id) ?? 0) > Date.now();
 
 // 一斉公開：全員が書き終わったら、すべてのカードを光らせて知らせる
 function announceOpen() {
@@ -931,7 +929,7 @@ function lineHtml() {
   if (playing) {
     inner = s.line.map((id) => {
       const by = movedBy(id);
-      const classes = [isFresh(id) ? 'fresh' : '', by ? 'moved' : '', isPassed(id) ? 'passed' : ''].join(' ');
+      const classes = [isFresh(id) ? 'fresh' : '', by ? 'moved' : ''].join(' ');
       const tag = by ? `<span class="move-tag">🔀 ${esc(by === pid ? 'あなた' : nameOf(s, by))}</span>` : '';
       return cardHtml(s.cards[id], { draggable: canArrange(), classes, tag });
     }).join('');

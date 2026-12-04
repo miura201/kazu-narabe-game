@@ -947,7 +947,6 @@ input:focus, select:focus { outline: none; border-color: var(--indigo); }
   from { box-shadow: 0 0 0 3px var(--accent), 0 0 0 0 rgba(255, 107, 87, .7); transform: translateY(0); }
   to { box-shadow: 0 0 0 3px var(--accent), 0 0 0 12px rgba(255, 107, 87, .15); transform: translateY(-6px); }
 }
-.card.passed { outline: 3px dashed var(--accent); outline-offset: 3px; }
 .move-tag {
   position: absolute;
   top: -14px;
