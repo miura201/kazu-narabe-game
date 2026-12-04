@@ -49,6 +49,9 @@ function normalize(s) {
   s.wordsOpen ??= false;
   s.lastMove ??= null; // 列のカードを最後に動かした人 { id, by, card, kind, dir, passed, round }
   if (s.lastMove) s.lastMove.passed = toArray(s.lastMove.passed);
+  // そのゲームで列のカードを動かした記録（ホストがログで見る）
+  s.moveLog = toArray(s.moveLog);
+  s.moveLog.forEach((m) => { m.passed = toArray(m.passed); });
   s.cards ??= {};
   s.line = toArray(s.line);
   s.staging = toArray(s.staging);

@@ -38,6 +38,7 @@ let lastRevealCount = 0;
 let historyOpen = false;
 let settingsOpen = false;
 let summaryOpen = false;
+let moveLogOpen = false;
 
 // ---------- 共通 ----------
 
@@ -352,6 +353,7 @@ function enterRoom() {
     </div>
     <div id="settings"></div>
     <div id="summary"></div>
+    <div id="movelog"></div>
     <div id="modal"></div>`;
   unsubscribe?.();
   unsubscribe = store.subscribe(roomId, (s) => {
@@ -432,6 +434,7 @@ function render() {
   if (historyOpen && !isHost()) actions['close-history']();
   renderSettings();
   renderSummary();
+  renderMoveLog();
   saveHistoryIfDone();
   recordKazuSummary();
   // お題番が「このお題で始める」を押したら、ホストの画面が数字を配る
@@ -458,6 +461,10 @@ function runEffects() {
     const newly = played.filter((id) => !fx.played.has(id));
     if (s.phase === 'playing' && newly.length) announcePlayed(newly);
     if (s.phase === 'playing' && s.style === 'all' && s.wordsOpen && !fx.wordsOpen) announceOpen();
+    if (s.phase === 'playing' && fx.style && s.style !== fx.style) {
+      sound.decide();
+      banner(`⚙ 出し方が「${s.style === 'all' ? '一斉に公開' : '1枚ずつ出す'}」に変わりました`);
+    }
     const m = s.lastMove;
     if (s.phase === 'playing' && m && m.round === s.round && m.id !== fx.moveId) announceMove(m);
     if (s.phase === 'reveal' && count > fx.count) {
@@ -484,6 +491,7 @@ function runEffects() {
     count,
     wordsOpen: s.phase === 'playing' && s.wordsOpen,
     moveId: s.lastMove?.id ?? null,
+    style: s.phase === 'playing' ? s.style : null,
     doneRound: done ? s.round : fx?.round === s.round ? fx.doneRound : 0,
   };
 }
@@ -503,8 +511,15 @@ function announcePlayed(ids) {
 }
 
 // 誰かが列のカードを動かしたら「〇〇が入れ替えた！」と知らせ、動いたカードと飛び越えたカードを光らせる
-function announceMove(m) {
+// 動かした内容の文（知らせとログで共通）
+function moveText(m, who) {
   const word = (id) => `「${state.cards[id]?.word ?? '？'}」`;
+  if (m.kind === 'out') return `↩️ ${who}が${word(m.card)}を列から外した`;
+  if (m.passed.length === 1) return `🔀 ${who}が入れ替えた ${word(m.card)} ⇄ ${word(m.passed[0])}`;
+  return `🔀 ${who}が${word(m.card)}を${m.passed.map(word).join('')}の${m.dir === 'right' ? '右' : '左'}へ動かした`;
+}
+
+function announceMove(m) {
   const who = m.by === pid ? 'あなた' : `${nameOf(state, m.by)} さん`;
   const until = Date.now() + MOVE_MS;
   movedCards.set(m.card, { until, by: m.by });
@@ -513,13 +528,7 @@ function announceMove(m) {
   setTimeout(requestRender, MOVE_MS + 50);
   if (m.by === pid) return; // 自分で動かしたときは知らせない（光るだけ）
   sound.pop();
-  if (m.kind === 'out') {
-    banner(`↩️ ${who}が${word(m.card)}を列から外した！`);
-  } else if (m.passed.length === 1) {
-    banner(`🔀 ${who}が入れ替えた！ ${word(m.card)} ⇄ ${word(m.passed[0])}`);
-  } else {
-    banner(`🔀 ${who}が入れ替えた！ ${word(m.card)}を${m.passed.map(word).join('')}の${m.dir === 'right' ? '右' : '左'}へ`);
-  }
+  banner(`${moveText(m, who)}！`);
 }
 
 const movedBy = (id) => {
@@ -1055,6 +1064,48 @@ function recordKazuSummary() {
   });
 }
 
+// ---------- 入れ替えログ（ホストだけ） ----------
+
+function moveLogButton() {
+  const n = state.moveLog.length;
+  return n ? `<button class="btn ghost" data-action="open-movelog">📜 入れ替えログ（${n}）</button>` : '';
+}
+
+function renderMoveLog() {
+  const open = moveLogOpen && state && isHost() && (state.phase === 'playing' || state.phase === 'reveal');
+  patch(document.getElementById('movelog'), open ? moveLogHtml() : '');
+}
+
+function moveLogHtml() {
+  const s = state;
+  const time = (at) => new Date(at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const rows = [...s.moveLog].reverse().map((m) => {
+    const color = colorAttrs(s, m.by);
+    return `
+      <li class="ml-row">
+        <span class="ml-time">${time(m.at)}</span>
+        <span class="ml-who" style="${color.style}"></span>
+        <span class="ml-text">${esc(moveText(m, `${nameOf(s, m.by)} さん`))}</span>
+      </li>`;
+  }).join('');
+  // 人ごとの回数
+  const counts = {};
+  s.moveLog.forEach((m) => { counts[m.by] = (counts[m.by] ?? 0) + 1; });
+  const ranking = Object.entries(counts).sort((a, b) => b[1] - a[1])
+    .map(([id, n]) => `<span class="ml-count"><span class="pair-name" style="${colorAttrs(s, id).style}">${esc(nameOf(s, id))}</span> ${n}回</span>`).join('');
+  return `
+    <div class="modal-back" data-action="close-movelog">
+      <div class="modal movelog-modal">
+        <div class="modal-head">
+          <h3>📜 入れ替えログ</h3>
+          <button class="btn ghost" data-action="close-movelog">閉じる</button>
+        </div>
+        <p class="hint">このゲームで、列にあるカードを誰が動かしたかの記録です（新しい順）。ホストだけが見られます。</p>
+        ${rows ? `<div class="ml-counts">${ranking}</div><ol class="ml-list">${rows}</ol>` : '<p class="hint">まだ誰も列のカードを動かしていません</p>'}
+      </div>
+    </div>`;
+}
+
 // ---------- 今日のまとめ ----------
 
 function renderSummary() {
@@ -1214,6 +1265,7 @@ function hostPlayingHtml() {
     <div class="panel host-panel row">
       <button class="btn primary big" data-action="to-reveal" ${ready ? '' : 'disabled'}>答え合わせへ</button>
       ${reason ? `<span class="hint">${reason}</span>` : '<span class="hint">押すと並びが確定し、動かせなくなります</span>'}
+      ${moveLogButton()}
       <button class="btn ghost" data-action="abort">ゲームをやめてロビーへ</button>
     </div>`;
 }
@@ -1227,6 +1279,7 @@ function hostRevealHtml() {
         <span>どちらからめくりますか？</span>
         <button class="btn primary" data-action="direction" data-dir="asc">下から（小さい方から）</button>
         <button class="btn primary" data-action="direction" data-dir="desc">上から（大きい方から）</button>
+        ${moveLogButton()}
       </div>`;
   }
   if (count < s.line.length) {
@@ -1234,12 +1287,14 @@ function hostRevealHtml() {
       <div class="panel host-panel row">
         <button class="btn primary big" data-action="flip">めくる（${count}/${s.line.length}）</button>
         <span class="hint">光っているカードをクリックしてもめくれます</span>
+        ${moveLogButton()}
       </div>`;
   }
   return `
     <div class="panel host-panel row">
       <button class="btn primary big" data-action="next-game">続ける</button>
       <span class="hint">次の人がお題を選びます</span>
+      ${moveLogButton()}
     </div>`;
 }
 
@@ -1257,6 +1312,23 @@ const PLAY_STYLES = [
   { id: 'all', name: '一斉に公開', desc: '全員がひとことを書き終わるまで「？」で隠し、そろったら一気に表示して並べる' },
 ];
 
+// 数並べの最中に出し方を変えられるか。まだ誰もカードを出していなければどちらへも、
+// 出したあとでも「1枚ずつ」へは変えられる（隠していたワードが見えるようになるだけなので）
+function canChangeStyleNow(s, style) {
+  if (s.phase !== 'playing' || s.style === style) return false;
+  const anyPlayed = Object.values(s.cards).some((c) => c.played);
+  return !anyPlayed || style === 'one';
+}
+
+function styleHint(s) {
+  if (s.phase !== 'playing' && s.phase !== 'reveal') return '';
+  if (s.phase === 'reveal') return '。いまのゲームには次のゲームから反映されます';
+  const anyPlayed = Object.values(s.cards).some((c) => c.played);
+  return anyPlayed
+    ? '。カードが出たあとは「1枚ずつ出す」にだけ、いまのゲームでも切り替えられます'
+    : '。まだ誰もカードを出していないので、いまのゲームにもすぐ反映されます';
+}
+
 const volumeIcon = (v) => (v === 0 ? '🔇' : v < 0.5 ? '🔉' : '🔊');
 
 function renderSettings() {
@@ -1266,7 +1338,6 @@ function renderSettings() {
 function settingsHtml() {
   const s = state;
   const host = isHost();
-  const inGame = s.phase === 'playing' || s.phase === 'reveal';
   const mine = colorOf(s, pid);
   return `
     <div class="modal-back" data-action="close-settings">
@@ -1293,7 +1364,7 @@ function settingsHtml() {
         </section>
         ${host ? `
         <section class="set-sec">
-          <h4>数並べの出し方 <span class="hint">ホストだけが変えられます${inGame ? '。いまのゲームには次のゲームから反映されます' : ''}</span></h4>
+          <h4>数並べの出し方 <span class="hint">ホストだけが変えられます${styleHint(s)}</span></h4>
           <div class="style-options">
             ${PLAY_STYLES.map((o) => `
               <button class="style-option ${s.settings.playStyle === o.id ? 'selected' : ''}" data-action="play-style" data-id="${o.id}">
@@ -1474,6 +1545,16 @@ const actions = {
     toast('部屋から退出しました');
   },
 
+  'open-movelog'() {
+    moveLogOpen = true;
+    renderMoveLog();
+  },
+
+  'close-movelog'() {
+    moveLogOpen = false;
+    renderMoveLog();
+  },
+
   'open-summary'() {
     settingsOpen = false;
     summaryOpen = true;
@@ -1502,7 +1583,12 @@ const actions = {
 
   'play-style'(el) {
     update((s) => {
-      s.settings.playStyle = el.dataset.id === 'all' ? 'all' : 'one';
+      const style = el.dataset.id === 'all' ? 'all' : 'one';
+      s.settings.playStyle = style;
+      if (canChangeStyleNow(s, style)) {
+        s.style = style;
+        s.wordsOpen = false;
+      }
       return s;
     });
   },
@@ -1750,6 +1836,8 @@ async function dealAndStart() {
       s.round += 1;
       s.style = s.settings.playStyle;
       s.wordsOpen = false;
+      s.moveLog = [];
+      s.lastMove = null;
       s.phase = 'playing';
       return s;
     });
@@ -1776,6 +1864,8 @@ function backToLobby(s) {
   s.reveal = null;
   s.tier = null;
   s.topic = newTopic();
+  s.moveLog = [];
+  s.lastMove = null;
   return s;
 }
 
@@ -1994,7 +2084,11 @@ setupDrag({
         } else if (after < before) {
           move = { kind: 'swap', dir: 'left', passed: s.line.slice(after + 1, before + 1) };
         }
-        if (move) s.lastMove = { id: moveId, by: pid, card: id, round: s.round, ...move };
+        if (move) {
+          s.lastMove = { id: moveId, by: pid, card: id, round: s.round, ...move };
+          s.moveLog.push({ ...s.lastMove, at: store.now() });
+          if (s.moveLog.length > 200) s.moveLog = s.moveLog.slice(-200);
+        }
       }
       return s;
     });

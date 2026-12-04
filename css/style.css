@@ -963,3 +963,11 @@ input:focus, select:focus { outline: none; border-color: var(--indigo); }
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* 入れ替えログ */
+.ml-counts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0; font-weight: 700; }
+.ml-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; max-height: 60vh; overflow-y: auto; }
+.ml-row { display: grid; grid-template-columns: auto 6px 1fr; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.ml-time { font-size: .8rem; color: var(--muted, #888); font-variant-numeric: tabular-nums; }
+.ml-who { align-self: stretch; border-radius: 3px; background: var(--pc, var(--ink)); }
+.ml-text { word-break: break-all; }
