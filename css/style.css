@@ -940,3 +940,26 @@ input:focus, select:focus { outline: none; border-color: var(--indigo); }
 .sum-rank { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
 .sum-topics { display: flex; flex-wrap: wrap; gap: 6px; }
 .sum-topics span { border: 1.5px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: .85rem; background: #fff; }
+
+/* 入れ替えの知らせ：動かしたカードと、飛び越えられたカード */
+.card.moved { animation: moved 0.7s ease-in-out 8 alternate; }
+@keyframes moved {
+  from { box-shadow: 0 0 0 3px var(--accent), 0 0 0 0 rgba(255, 107, 87, .7); transform: translateY(0); }
+  to { box-shadow: 0 0 0 3px var(--accent), 0 0 0 12px rgba(255, 107, 87, .15); transform: translateY(-6px); }
+}
+.card.passed { outline: 3px dashed var(--accent); outline-offset: 3px; }
+.move-tag {
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font-size: .7rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}

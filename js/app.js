@@ -445,6 +445,9 @@ function render() {
 let fx = null;
 const freshCards = new Map(); // 出されたばかりのカード { カードID: 光らせ終わる時刻 }
 const FRESH_MS = 4000;
+const movedCards = new Map(); // 入れ替えで動かされたカード { カードID: { until, by } }
+const passedCards = new Map(); // 入れ替えで飛び越えられたカード { カードID: 光らせ終わる時刻 }
+const MOVE_MS = 6000;
 
 function runEffects() {
   const s = state;
@@ -455,6 +458,8 @@ function runEffects() {
     const newly = played.filter((id) => !fx.played.has(id));
     if (s.phase === 'playing' && newly.length) announcePlayed(newly);
     if (s.phase === 'playing' && s.style === 'all' && s.wordsOpen && !fx.wordsOpen) announceOpen();
+    const m = s.lastMove;
+    if (s.phase === 'playing' && m && m.round === s.round && m.id !== fx.moveId) announceMove(m);
     if (s.phase === 'reveal' && count > fx.count) {
       sound.flip();
       const nums = s.line.map(valueOf);
@@ -478,6 +483,7 @@ function runEffects() {
     played: new Set(played),
     count,
     wordsOpen: s.phase === 'playing' && s.wordsOpen,
+    moveId: s.lastMove?.id ?? null,
     doneRound: done ? s.round : fx?.round === s.round ? fx.doneRound : 0,
   };
 }
@@ -495,6 +501,32 @@ function announcePlayed(ids) {
   setTimeout(requestRender, 0);
   setTimeout(requestRender, FRESH_MS + 50);
 }
+
+// 誰かが列のカードを動かしたら「〇〇が入れ替えた！」と知らせ、動いたカードと飛び越えたカードを光らせる
+function announceMove(m) {
+  const word = (id) => `「${state.cards[id]?.word ?? '？'}」`;
+  const who = m.by === pid ? 'あなた' : `${nameOf(state, m.by)} さん`;
+  const until = Date.now() + MOVE_MS;
+  movedCards.set(m.card, { until, by: m.by });
+  m.passed.forEach((id) => passedCards.set(id, until));
+  setTimeout(requestRender, 0);
+  setTimeout(requestRender, MOVE_MS + 50);
+  if (m.by === pid) return; // 自分で動かしたときは知らせない（光るだけ）
+  sound.pop();
+  if (m.kind === 'out') {
+    banner(`↩️ ${who}が${word(m.card)}を列から外した！`);
+  } else if (m.passed.length === 1) {
+    banner(`🔀 ${who}が入れ替えた！ ${word(m.card)} ⇄ ${word(m.passed[0])}`);
+  } else {
+    banner(`🔀 ${who}が入れ替えた！ ${word(m.card)}を${m.passed.map(word).join('')}の${m.dir === 'right' ? '右' : '左'}へ`);
+  }
+}
+
+const movedBy = (id) => {
+  const m = movedCards.get(id);
+  return m && m.until > Date.now() ? m.by : null;
+};
+const isPassed = (id) => (passedCards.get(id) ?? 0) > Date.now();
 
 // 一斉公開：全員が書き終わったら、すべてのカードを光らせて知らせる
 function announceOpen() {
@@ -870,13 +902,13 @@ function shiftBadge(shift) {
   return `<span class="shift ${shift === 0 ? 'ok' : size}">${shiftLabel(shift)}</span>`;
 }
 
-function cardHtml(card, { faceUp = false, draggable = false, classes = '', shift = null } = {}) {
+function cardHtml(card, { faceUp = false, draggable = false, classes = '', shift = null, tag = '' } = {}) {
   const color = colorAttrs(state, card.owner);
   const hidden = wordHidden(card);
   const word = hidden ? '？' : card.word;
   return `
     <div class="card ${faceUp ? 'face' : 'back'} ${color.light} ${hidden ? 'hidden-word' : ''} ${classes}" style="${color.style}" data-card="${card.id}" ${draggable ? `data-drag="${card.id}"` : ''} title="${esc(nameOf(state, card.owner))}：${esc(word)}">
-      ${shiftBadge(shift)}
+      ${shiftBadge(shift)}${tag}
       <div class="card-owner">${esc(nameOf(state, card.owner))}</div>
       ${faceUp ? `<div class="card-num">${valueOf(card.id) ?? '…'}</div>` : '<div class="card-mark">?</div>'}
       <div class="card-word">${esc(word)}</div>
@@ -888,7 +920,12 @@ function lineHtml() {
   const playing = s.phase === 'playing';
   let inner;
   if (playing) {
-    inner = s.line.map((id) => cardHtml(s.cards[id], { draggable: canArrange(), classes: isFresh(id) ? 'fresh' : '' })).join('');
+    inner = s.line.map((id) => {
+      const by = movedBy(id);
+      const classes = [isFresh(id) ? 'fresh' : '', by ? 'moved' : '', isPassed(id) ? 'passed' : ''].join(' ');
+      const tag = by ? `<span class="move-tag">🔀 ${esc(by === pid ? 'あなた' : nameOf(s, by))}</span>` : '';
+      return cardHtml(s.cards[id], { draggable: canArrange(), classes, tag });
+    }).join('');
   } else {
     const { direction, count } = s.reveal;
     const ready = valuesReady();
@@ -922,7 +959,11 @@ function lineHtml() {
 
 function stagingHtml() {
   const s = state;
-  const cards = s.staging.map((id) => cardHtml(s.cards[id], { draggable: canArrange(), classes: isFresh(id) ? 'fresh' : '' })).join('');
+  const cards = s.staging.map((id) => {
+    const by = movedBy(id);
+    const tag = by ? `<span class="move-tag">↩️ ${esc(by === pid ? 'あなた' : nameOf(s, by))}</span>` : '';
+    return cardHtml(s.cards[id], { draggable: canArrange(), classes: [isFresh(id) ? 'fresh' : '', by ? 'moved' : ''].join(' '), tag });
+  }).join('');
   let hint = 'ドラッグして列に入れてください。カードをタップするとひとことを大きく表示します';
   if (!canArrange()) {
     const waiting = playersOf(s).filter((p) => Object.values(s.cards).some((c) => c.owner === p.id && !c.played));
@@ -1934,12 +1975,27 @@ setupDrag({
       tier.onDrop(id, zone, index);
       return;
     }
+    const moveId = randomId();
     update((s) => {
       if (s.phase !== 'playing' || !s.cards[id]?.played || (s.style === 'all' && !s.wordsOpen)) return undefined;
+      const before = s.line.indexOf(id);
       s.line = s.line.filter((x) => x !== id);
       s.staging = s.staging.filter((x) => x !== id);
       if (zone === 'line') s.line.splice(Math.min(index, s.line.length), 0, id);
       else s.staging.push(id);
+      // すでに列にあったカードを動かしたら、誰が何を動かしたかを全員に知らせる
+      if (before >= 0) {
+        const after = s.line.indexOf(id);
+        let move = null;
+        if (after < 0) {
+          move = { kind: 'out', dir: null, passed: [] };
+        } else if (after > before) {
+          move = { kind: 'swap', dir: 'right', passed: s.line.slice(before, after) };
+        } else if (after < before) {
+          move = { kind: 'swap', dir: 'left', passed: s.line.slice(after + 1, before + 1) };
+        }
+        if (move) s.lastMove = { id: moveId, by: pid, card: id, round: s.round, ...move };
+      }
       return s;
     });
   },

@@ -47,6 +47,8 @@ function normalize(s) {
   s.settings.playStyle ??= 'one'; // one: 1枚ずつ出す ／ all: 全員が書き終わったら一斉に公開
   s.style ??= 'one'; // いま遊んでいるゲームの出し方（配ったときの設定）
   s.wordsOpen ??= false;
+  s.lastMove ??= null; // 列のカードを最後に動かした人 { id, by, card, kind, dir, passed, round }
+  if (s.lastMove) s.lastMove.passed = toArray(s.lastMove.passed);
   s.cards ??= {};
   s.line = toArray(s.line);
   s.staging = toArray(s.staging);
