@@ -30,7 +30,7 @@ let online = null; // いまオンラインの人 { uid: true }。読み込み�
 let unsubPresence = null;
 let unsubAnnounce = null;
 let dragging = false;
-let composing = false;
+let composingEl = null; // 日本語入力で変換中の入力欄
 let renderQueued = false;
 let spinAnim = null; // { id, text }
 let lastSpinId = null;
@@ -395,8 +395,15 @@ function syncValues() {
   }
 }
 
+// 変換中かどうか。スマホやLINEのブラウザでは、変換の終わり（compositionend）が来ないまま
+// 入力欄が消えたりフォーカスが外れたりすることがある。そのときに画面が止まらないよう、
+// 「その入力欄がまだ画面にあって、選ばれている」ときだけ変換中とみなす
+function isComposing() {
+  return !!composingEl && composingEl.isConnected && document.activeElement === composingEl;
+}
+
 function requestRender() {
-  if (dragging || composing) {
+  if (dragging || isComposing()) {
     renderQueued = true;
     return;
   }
@@ -2046,11 +2053,33 @@ app.addEventListener('change', (e) => {
 });
 
 // 日本語入力の変換中に画面を書き換えると入力が途切れるので、変換が終わるまで待つ
-document.addEventListener('compositionstart', () => { composing = true; });
+const flushRender = () => {
+  if (renderQueued && !dragging && !isComposing()) requestRender();
+};
+document.addEventListener('compositionstart', (e) => { composingEl = e.target; });
 document.addEventListener('compositionend', () => {
-  composing = false;
-  if (renderQueued) requestRender();
+  composingEl = null;
+  flushRender();
 });
+// 変換の途中でボタンを押したときなど、compositionend が来ないことがある
+document.addEventListener('focusout', (e) => {
+  if (e.target !== composingEl) return;
+  composingEl = null;
+  setTimeout(flushRender, 0);
+});
+// 変換していない入力が来たとき・フォームを送ったときも、変換は終わっている
+document.addEventListener('input', (e) => {
+  if (e.target === composingEl && e.isComposing === false) {
+    composingEl = null;
+    flushRender();
+  }
+});
+document.addEventListener('submit', () => {
+  composingEl = null;
+  setTimeout(flushRender, 0);
+}, true);
+// 念のため：待たせている書き換えが残っていたら、1秒ごとに確かめて反映する
+setInterval(flushRender, 1000);
 
 setupDrag({
   onDragChange(on) {
